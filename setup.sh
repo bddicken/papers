@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the private maps or build from public OpenAlex. Run ./start.sh afterwards.
+# Install finished maps or build from OpenAlex. Run ./start.sh afterwards.
 set -eu
 cd "$(dirname "$0")"
 
@@ -9,7 +9,7 @@ Usage: ./setup.sh --prebuilt [cs|aero|civil|biomed|ee]
        ./setup.sh [cs|aero|civil|biomed|ee|--all|--download-only]
 
 --prebuilt installs all five finished maps (18.15 GB download, 40 GB free)
-or one named map. Use Bun, tar and gh with read access to bddicken/papers.
+or one named map. Use Bun and tar. No GitHub login is needed.
 
 Otherwise build computer science by default, one named map, or all five.
 --download-only prepares the shared OpenAlex mirror without building a map.

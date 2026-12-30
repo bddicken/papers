@@ -1,4 +1,4 @@
-"""Prepare checked maps for a private GitHub release. Never uploads anything."""
+"""Prepare checked maps for a GitHub release. Never uploads anything."""
 import argparse
 import hashlib
 import json

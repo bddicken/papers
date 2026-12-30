@@ -3,23 +3,23 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { createReadStream, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createZstdDecompress } from "node:zlib";
 
-const repo = "github.com/bddicken/papers";
+const releases = "https://github.com/bddicken/papers/releases/download";
 type Part = { file: string; bytes: number; sha256: string };
 type MapFiles = { papers: number; parts: Part[] };
 type Release = { tag: string; maps: Record<string, MapFiles> };
 
-async function download(tag: string, file: string, path: string) {
-  if (!Bun.which("gh")) throw new Error("Install the GitHub CLI (https://cli.github.com/) and run gh auth login.");
-  const job = Bun.spawn(["gh", "release", "download", tag, "--repo", repo,
-    "--pattern", file, "--output", path, "--clobber"], { stdout: "inherit", stderr: "inherit" });
-  if (await job.exited !== 0) {
-    throw new Error(`Could not download ${file}. Check your connection and gh auth status for ${repo}.`);
+export async function download(tag: string, file: string, path: string) {
+  const response = await fetch(`${releases}/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`);
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error(`Could not download ${file} (HTTP ${response.status}). If the release is unavailable, run ./setup.sh --all to build from OpenAlex.`);
   }
+  await pipeline(response.body, createWriteStream(path));
 }
 
 async function verified(path: string, part: Part) {

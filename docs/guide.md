@@ -155,14 +155,14 @@ one width (`MAP_SHORT` in `pipeline/names.py`).
 
 ## Install the finished maps
 
-The [private data release](https://github.com/bddicken/papers/releases/tag/maps-2026-10-14-v1)
+The [data release](https://github.com/bddicken/papers/releases/tag/maps-2026-10-14-v1)
 contains the five maps built from the October 14, 2026 OpenAlex snapshot,
 including the corrected records and additional reading links. Use this version
 to keep shared paper ids, rankings and links consistent across machines.
 
-Install [Bun](https://bun.sh/), [GitHub CLI](https://cli.github.com/) and
-`tar` on macOS or Linux. Sign in with `gh auth login` using an account that
-can read `bddicken/papers`. Choose one command to run from the repository root.
+Install [Bun](https://bun.sh/) and `tar` on macOS or Linux. Downloads come
+directly from GitHub without a login. Choose one command to run from the
+repository root.
 
 | Map | Setup command | Download |
 |---|---|---:|
@@ -459,7 +459,7 @@ To package a future version after checking all five maps, run
 `python3 pipeline/package_maps.py <new-tag> data/releases/<new-tag>` with
 `zstd` installed. This only writes files locally. Each archive includes the
 files the server reads under `serve/`. Copy the generated `maps.json` into
-`tools/` for the corresponding checkout. The private release with that tag
+`tools/` for the corresponding checkout. The release with that tag
 needs the matching `maps.json` and all the `.tar.zst.part-*` files.
 
 Reading links use [OpenAlex locations](https://help.openalex.org/data/locations/).

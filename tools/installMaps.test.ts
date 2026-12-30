@@ -1,9 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installMap } from "./installMaps";
+import { download, installMap } from "./installMaps";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -35,6 +35,23 @@ function releaseFixture() {
   };
   return { build, live, release, calls, get };
 }
+
+test("download directly from the public release and reject HTTP errors", async () => {
+  const { build } = releaseFixture();
+  mkdirSync(build, { recursive: true });
+  const path = join(build, "chunk");
+  const request = spyOn(globalThis, "fetch").mockResolvedValue(new Response("data"));
+  try {
+    await download("maps-test", "cs.part-000", path);
+    expect(request).toHaveBeenCalledWith("https://github.com/bddicken/papers/releases/download/maps-test/cs.part-000");
+    expect(await Bun.file(path).text()).toBe("data");
+    request.mockResolvedValue(new Response("missing", { status: 404 }));
+    await expect(download("maps-test", "cs.part-000", path)).rejects.toThrow("HTTP 404");
+    expect(await Bun.file(path).text()).toBe("data");
+  } finally {
+    request.mockRestore();
+  }
+});
 
 test("reject a damaged part, resume from verified parts, and never overwrite a live map", async () => {
   const { build, live, release, calls, get } = releaseFixture();
