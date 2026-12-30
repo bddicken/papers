@@ -72,6 +72,8 @@ export interface PaperDetail {
     pid: number;
     oa: number;
     doi: string | null;
+    /** Best open copy or another source for the paper. Older maps can omit it. */
+    location?: { url: string; is_open: 0 | 1 } | null;
     title: string;
     authors: string[];
     n_authors: number;

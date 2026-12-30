@@ -39,8 +39,8 @@ def wid(url):
     return int(url.rsplit("/W", 1)[1])
 
 
-def fetch(ids, key):
-    q = {"filter": "openalex:" + "|".join(f"W{i}" for i in ids), "per-page": "100", "select": SELECT}
+def fetch(ids, key, select=SELECT):
+    q = {"filter": "openalex:" + "|".join(f"W{i}" for i in ids), "per-page": "100", "select": select}
     if key:
         q["api_key"] = key
     url = "https://api.openalex.org/works?" + urllib.parse.urlencode(q, safe=":|,")

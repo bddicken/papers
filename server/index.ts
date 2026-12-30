@@ -101,6 +101,29 @@ async function openCorpus(name: string, DATA: string) {
 
   const db = new Database(join(DATA, "papers.sqlite"), { readonly: true });
   db.run("pragma cache_size=-200000; pragma mmap_size=4000000000;");
+  // links.py can add or atomically replace this optional file independently
+  // of a bake. Only a selected paper needs it, so check it on detail requests.
+  const linkFile = join(DATA, "links.sqlite");
+  let linkInode: number | undefined;
+  let links: Database | null = null;
+  function readingLocation(oa: number) {
+    try {
+      const inode = statSync(linkFile, { throwIfNoEntry: false })?.ino;
+      if (inode !== linkInode) {
+        links?.close();
+        links = null;
+        linkInode = inode;
+        if (inode !== undefined) links = new Database(linkFile, { readonly: true });
+      }
+      return links?.query("select url, is_open from links where oa = ?").get(oa) ?? null;
+    } catch (err) {
+      // Even if the file changed mid-request, DOI and search must still work.
+      console.warn(`map "${name}": reading links unavailable`, err);
+      links?.close();
+      links = null;
+      return null;
+    }
+  }
   const qPaper = db.query(
     `select p.pid, p.oa, p.doi, p.title, p.authors, p.n_authors, p.venue, p.year, p.date, p.type,
             p.topic, t.name as topic_name, p.area, p.cites, p.n_refs, p.fwci, p.year_listed, p.adopted, p.x, p.y, p.lvl,
@@ -203,6 +226,7 @@ async function openCorpus(name: string, DATA: string) {
   function paper(pid: number, lens: string | null = null) {
     const p = qPaper.get(pid) as any;
     if (!p) return null;
+    p.location = readingLocation(p.oa);
     const at = place(lens);
     if (at) {
       p.x = at.x(pid);
@@ -321,6 +345,7 @@ async function openCorpus(name: string, DATA: string) {
   const tileIndex = await buf("tileindex.bin");
   console.log(`map "${name}": ${N.toLocaleString()} papers, loaded in ${(performance.now() - t0).toFixed(0)} ms`);
   const close = () => {
+    links?.close();
     db.close();
     for (const c of [refs, cited, hist]) for (const fd of c.fds) closeSync(fd);
   };
@@ -342,7 +367,12 @@ function scan() {
   }
 }
 scan();
-if (!available.size) throw new Error("No baked maps found under " + BUILD + ". Run the pipeline first (see README).");
+if (!available.size) {
+  console.error(`No maps found under ${BUILD}.`);
+  if (process.env.PAPERS_BUILD) console.error("Check PAPERS_BUILD or unset it to use data/build.");
+  console.error("Run ./setup.sh --prebuilt for the finished maps or ./setup.sh to build computer science from OpenAlex. See README.md for disk requirements.");
+  process.exit(1);
+}
 const DEFAULT = process.env.PAPERS_MAP && available.has(process.env.PAPERS_MAP) ? process.env.PAPERS_MAP : available.has("cs") ? "cs" : [...available.keys()][0];
 
 // Maps are loaded on first use and kept. A map rebuilt on disk (bake.py swaps

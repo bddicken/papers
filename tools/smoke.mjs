@@ -41,6 +41,16 @@ for (const map of maps) {
     await page.waitForSelector(".detail h2", { timeout: 5000 });
     await page.waitForTimeout(1300);
     check((await page.textContent(".detail h2"))?.trim() === top.title.trim(), "detail panel shows a different paper");
+    const links = await page.locator(".detail .links a").evaluateAll((as) =>
+      as.map((a) => ({ label: a.innerText, href: a.href, target: a.target, rel: a.rel, y: a.getBoundingClientRect().top })));
+    check(links.length >= 2 && new Set(links.map((a) => a.href)).size === links.length, "missing or duplicate paper links");
+    check(links.every((a) => /^https?:\/\//.test(a.href) && a.target === "_blank" && a.rel.includes("noreferrer")),
+      "paper links must open external web pages safely");
+    check(links[0]?.y < (await page.locator(".detail .tiles").boundingBox()).y, "paper links are below the citation stats");
+    const { paper } = await (await fetch(`${base}/m/${map.name}/api/paper/${top.pid}`)).json();
+    const action = paper.location ? (paper.location.is_open ? "Read paper" : "Source page")
+      : paper.doi ? "Paper page" : "Find on Scholar";
+    check(links[0]?.label.startsWith(action), `expected ${action} to be the first paper link`);
     check((await page.locator(".chart .bar").count()) > 0, "no citation histogram");
     check((await page.locator(".detail .pitem").count()) > 0, "no cited-by / reference rows");
 

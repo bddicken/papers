@@ -30,7 +30,6 @@ import shutil
 import time
 from pathlib import Path
 
-import duckdb
 import numpy as np
 
 import bake
@@ -115,16 +114,8 @@ def main():
     life = np.maximum(meta["lastYear"] + 1 - (1900 + yr8.astype(np.float64)), 1.0)
 
     titles = bylines = None
-    con = duckdb.connect()
-    st = None if args.meta_only else con.execute(f"""
-      select title,
-             array_to_string(authors[1:3], ', ') ||
-               case when n_authors > 3 then ' +' || (n_authors - 3) else '' end as byline
-      from read_parquet('{out}/papers.parquet') order by pid""").fetch_arrow_table()
-    if st is not None:
-        titles = st["title"].combine_chunks()
-        bylines = st["byline"].combine_chunks()
-        del st
+    if not args.meta_only:
+        titles, bylines = bake.tile_strings(out)
         log("strings loaded")
 
     lenses = meta.get("lenses", {})

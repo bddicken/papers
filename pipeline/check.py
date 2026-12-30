@@ -56,7 +56,8 @@ def main():
     x, y, cites = arr["x.f64"], arr["y.f64"], arr["cites.u32"]
     check(bool((x >= 0).all() and (x < 1).all() and (y >= 0).all() and (y < 1).all()), "positions lie inside the unit square")
     check(bool((np.diff(cites.astype(np.int64)) <= 0).all()), "papers are in citation order (pid 0 is the most cited)")
-    check(int(arr["area.u8"].max()) < len(meta["areas"]) or len(meta["areas"]) > int(arr["area.u8"].max()),
+    # Empty areas are omitted from the layout. The remaining ids can have gaps.
+    check(set(np.unique(arr["area.u8"])) <= {area["id"] for area in meta["areas"]},
           "every paper's area is defined in meta.json")
     yr = arr["year.u16"]
     check(bool((yr >= meta["y0"]).all() and (yr <= meta["lastYear"]).all()), f"years within {meta['y0']}..{meta['lastYear']}")
@@ -90,7 +91,8 @@ def main():
     check(sum(len(k) for k in keys) == len(files) == meta["tiles"],
           f"tile index lists exactly the {len(files):,} tile files on disk")
     check(int(under[0].sum()) == N, "tile index counts every paper once (papers under the top tile = papers on the map)")
-    sample = files if not args.tiles else [files[i] for i in np.linspace(0, len(files) - 1, args.tiles).astype(int)]
+    sample = files if not args.tiles or args.tiles >= len(files) else [
+        files[i] for i in np.linspace(0, len(files) - 1, args.tiles).astype(int)]
     seen = np.zeros(N, dtype=np.uint8)
     ok_fmt = ok_pos = ok_sort = True
     n_pts = 0
@@ -134,7 +136,8 @@ def main():
         files = sorted((ld / "tiles").glob("*/*.bin"))
         check(len(lvl) == N and n_keys == len(files) == cfg["tiles"], f"lens {lens}: index lists exactly the {len(files):,} tile files on disk")
         check(int(lunder[0].sum()) == N, f"lens {lens}: tile index counts every paper once")
-        sample = files if not args.tiles else [files[i] for i in np.linspace(0, len(files) - 1, args.tiles).astype(int)]
+        sample = files if not args.tiles or args.tiles >= len(files) else [
+            files[i] for i in np.linspace(0, len(files) - 1, args.tiles).astype(int)]
         seen = np.zeros(N, dtype=np.uint8)
         ok = True
         n_pts = 0
@@ -159,9 +162,25 @@ def main():
             check(int(seen.max()) <= 1, f"lens {lens}: no paper appears in two of the sampled tiles")
 
     # ---- database ----
-    db = sqlite3.connect(f"file:{d / 'papers.sqlite'}?mode=ro", uri=True)
+    db = sqlite3.connect((d / "papers.sqlite").as_uri() + "?mode=ro", uri=True)
     n_db, n_fts = db.execute("select (select count(*) from papers), (select count(*) from fts)").fetchone()
     check(n_db == N == n_fts, f"database and search index both have {N:,} papers")
+    if (d / "links.sqlite").exists():
+        db.execute("attach database ? as reading", ((d / "links.sqlite").as_uri() + "?mode=ro",))
+        n_links, n_open, invalid = db.execute("""
+            select count(*), coalesce(sum(l.is_open), 0),
+                   count(*) filter (where p.oa is null or l.is_open not in (0, 1)
+                                    or not (l.url like 'https://%/_%' or l.url like 'http://%/_%'
+                                            or l.url like 'https://%?_%' or l.url like 'http://%?_%'))
+            from reading.links l left join papers p on p.oa = l.oa""").fetchone()
+        check(not invalid and n_links <= N,
+              f"{n_links:,} reading links belong to papers on this map ({n_open:,} open copies)")
+        gaps = db.execute("""
+            select count(*) from papers p left join reading.links l on l.oa = p.oa
+            where (p.doi is null or p.doi = '') and l.oa is null""").fetchone()[0]
+    else:
+        gaps = db.execute("select count(*) from papers where doi is null or doi = ''").fetchone()[0]
+    print(f"info  {N - gaps:,} entries with a DOI or source link, {gaps:,} with search and metadata only")
     rows = db.execute("select pid, cites, x, y from papers where pid in (0, ?, ?, ?)", (N // 3, N // 2, N - 1)).fetchall()
     check(all(c == cites[p] and abs(px - x[p]) < 1e-12 and abs(py - y[p]) < 1e-12 for p, c, px, py in rows),
           "database rows match the arrays")

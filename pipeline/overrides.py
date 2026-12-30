@@ -266,6 +266,30 @@ FIX = {
     4316135772: {"title": "Progress measures for grokking via mechanistic interpretability"},
 }
 
+# Open copies checked against authors, proceedings or university archives.
+# The snapshot can point to a reprint, a retired gateway or an unrelated work.
+OPEN_COPIES = {
+    2194775991: "https://arxiv.org/pdf/1512.03385",  # Deep Residual Learning
+    1995875735: "https://web.mit.edu/6.441/spring05/reading/shannon1948.pdf",  # A Mathematical Theory of Communication
+    2163605009: "https://papers.nips.cc/paper_files/paper/2012/file/c399862d3b9d6b76c8436e924a68c45b-Paper.pdf",  # AlexNet
+    2064675550: "https://people.idsia.ch/~juergen/lstm1997-2024head.pdf",  # Long Short-Term Memory
+    2029667189: "https://www.ks.uiuc.edu/Publications/Papers/PDF/HUMP96/HUMP96.pdf",  # Visual Molecular Dynamics
+    2108598243: "https://vision.stanford.edu/documents/ImageNet_CVPR2009.pdf",  # ImageNet
+    2133665775: "https://ece.uwaterloo.ca/~z70wang/publications/ssim.pdf",  # Structural similarity
+    2296319761: "https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf",  # Convex Optimization
+    2151103935: "https://www.cs.ubc.ca/~lowe/papers/ijcv04.pdf",  # Scale-Invariant Keypoints
+    2295598076: "https://arxiv.org/pdf/1603.02754",  # XGBoost
+    2049633694: "https://web.mit.edu/6.435/www/Dempster77.pdf",  # EM algorithm
+    4320013936: "https://papers.nips.cc/paper_files/paper/2014/file/f033ed80deb0234979a61f95710dbe25-Paper.pdf",  # GAN
+    2095705004: "https://www.jmlr.org/papers/volume15/srivastava14a/srivastava14a.pdf",  # Dropout
+    2056760934: "https://users.wfu.edu/natalie/s12phy341/lecturenote/metropolis-et-al-1953-1.pdf",  # Metropolis et al.
+    2162604832: "https://www.ars.usda.gov/ARSUserFiles/20360500/pdf_pubs/P0682.pdf",  # van Genuchten
+    # These records otherwise point to the home page of a conference or journal.
+    4412278314: "https://peteringwersen.info/publications/3640_tbas2012peterpeilingr.pdf",
+    2019225144: "https://ora.ox.ac.uk/objects/uuid%3A01071c87-a9c4-4673-a649-bd8090c88d7f/files/m26dffbd1d61ebc203e1b0853e94b28d9",
+    2632361607: "https://backend.orbit.dtu.dk/ws/files/7711354/ris_r_1441.pdf",
+}
+
 # record -> the record it is really part of (its citations move over)
 MERGE = {
     1639032689: 3023540311,   # Goldberg, Genetic Algorithms in Search... (two records of one book)

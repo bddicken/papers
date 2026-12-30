@@ -366,8 +366,10 @@ svg { flex: none; }
 .more, .links a { height: 32px; border: 0; border-radius: 18px; background: var(--well); color: var(--accent-ink); font: var(--typed); box-shadow: inset 0 0 0 1px var(--line); }
 .more { width: 100%; margin-top: 8px; }
 .more:hover, .links a:hover { background: var(--tint); box-shadow: var(--selected); text-decoration: none; }
-.links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
-.links a { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; }
+.links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.links a { display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; }
+.links a:first-child { background: var(--ink); color: var(--panel-solid); font-weight: 600; }
+.links a:first-child:hover { background: var(--accent); }
 .muted { color: var(--ink-2); }
 .skeleton { height: 12px; border-radius: 6px; background: var(--raise); margin: 8px 0; }
 .note-box { margin-top: 10px; padding: 2px 0 2px 10px; border-left: 2px solid var(--lit-edge); font: 400 12px/1.45 var(--font); color: var(--ink-2); }
@@ -463,6 +465,7 @@ svg { flex: none; }
 @media (max-width: 385px) {
   .topbar-main { column-gap: 4px; padding-inline: 8px; }
   .range button { padding-inline: 3px; }
+  .links a { padding-inline: 6px; }
 }
 @media (max-width: 374px) {
   .map-look { width: 46px; }
