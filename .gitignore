@@ -1,0 +1,14 @@
+# generated data: the OpenAlex mirror and the built maps (rebuild with pipeline/)
+data/
+
+# dependencies and build output
+.venv/
+node_modules/
+web/dist/
+__pycache__/
+*.pyc
+
+# screenshots, recordings and other working files
+.scratch/
+
+.DS_Store
