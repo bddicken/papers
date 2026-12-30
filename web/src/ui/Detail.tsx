@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { fly, select, showLinks } from "../actions";
 import { api, fmt, type Brief, type PaperDetail } from "../api";
+import { paperLinks } from "../paperLinks";
 import * as S from "../state";
 import { Histogram } from "./Histogram";
 import { Icon } from "./icons";
@@ -203,7 +204,6 @@ function DetailBody({ d }: { d: PaperDetail }) {
   const age = Math.max(1, m.lastYear - p.year + 1);
   const shown = p.authors.slice(0, 8);
   const peakYear = d.hist.year.length ? d.hist.year[d.hist.n.indexOf(Math.max(...d.hist.n))] : null;
-  const scholar = `https://scholar.google.com/scholar?q=${encodeURIComponent(p.title)}`;
   return (
     <aside class="detail panel" aria-label="Paper details" style={{ "--area": S.areaColor(p.area) }}>
       <div class="detail-scroll" ref={scroller} onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 110)}>
@@ -238,6 +238,14 @@ function DetailBody({ d }: { d: PaperDetail }) {
         </div>
         <div class="venue">{[p.venue, p.year].filter(Boolean).join(" · ")}</div>
 
+        <div class="links" role="group" aria-label="Paper links">
+          {paperLinks(p).map(({ href, label, title }) => (
+            <a key={href} href={href} title={title} target="_blank" rel="noopener noreferrer">
+              {label} <span aria-hidden="true">↗</span>
+            </a>
+          ))}
+        </div>
+
         <div class="tiles">
           <div class="stat">
             <div class="v">{fmt.compact(p.cites)}</div>
@@ -265,20 +273,6 @@ function DetailBody({ d }: { d: PaperDetail }) {
           </p>
         )}
         {p.adopted ? <p class="note-box">From outside {m.label.toLowerCase()}; here because the field cites it so often.</p> : null}
-
-        <div class="links">
-          {p.doi && (
-            <a href={`https://doi.org/${p.doi}`} target="_blank" rel="noreferrer">
-              Paper ↗
-            </a>
-          )}
-          <a href={scholar} target="_blank" rel="noreferrer">
-            Scholar ↗
-          </a>
-          <a href={`https://openalex.org/W${p.oa}`} target="_blank" rel="noreferrer">
-            OpenAlex ↗
-          </a>
-        </div>
       </div>
     </aside>
   );

@@ -1,0 +1,5 @@
+# The 1.4 wheels stop at Python 3.14.
+duckdb==1.4.5; python_version < "3.15"
+duckdb==2.0.1; python_version >= "3.15"
+numpy>=2.0,<3
+pyarrow>=21

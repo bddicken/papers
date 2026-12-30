@@ -69,9 +69,9 @@ def fractional_year(date, year, ids):
     y = d.astype("datetime64[Y]")
     m = d.astype("datetime64[M]")
     yi = y.astype(np.int64) + 1970
-    ylen = ((y + 1).astype("datetime64[D]") - y.astype("datetime64[D]")).astype(np.float64)
+    ylen = ((y + np.timedelta64(1, "Y")).astype("datetime64[D]") - y.astype("datetime64[D]")).astype(np.float64)
     doy = (d - y.astype("datetime64[D]")).astype(np.float64)
-    mlen = ((m + 1).astype("datetime64[D]") - m.astype("datetime64[D]")).astype(np.float64)
+    mlen = ((m + np.timedelta64(1, "M")).astype("datetime64[D]") - m.astype("datetime64[D]")).astype(np.float64)
     dom = (d - m.astype("datetime64[D]")).astype(np.float64)
     r = hash01(ids, 1)
     jan1 = (doy == 0)

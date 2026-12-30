@@ -7,6 +7,7 @@
   x.f64, y.f64, lvl.u8, cites.u32 per-paper arrays, indexed by pid
   tiles/L/X_Y.bin                 gzip'd quadtree tiles for the map (format below)
   papers.sqlite                   details + full-text search
+  links.sqlite                    open copies and source pages, keyed by OpenAlex id
   meta.json, bands.json           areas, counts, extents
 
 Tile pyramid: every paper lives in exactly one tile. A tile holds the (up to)
@@ -41,6 +42,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from layout import T0, Y0, Y1
+from links import build_links, mirror_files
 from names import MAP_SHORT
 from tileindex import write_index
 from timetop import time_top
@@ -236,6 +238,16 @@ def build_tiles(out, serve, xi, yi, level, cites, area, half, recent, yr8, refs_
     return n_tiles, maxL
 
 
+def tile_strings(out):
+    with duckdb.connect() as con:
+        rows = con.read_parquet(str(out / "papers.parquet")).query("papers", """
+          select title,
+                 array_to_string(authors[1:3], ', ') ||
+                   case when n_authors > 3 then ' +' || (n_authors - 3) else '' end as byline
+          from papers order by pid""").to_arrow_table()
+        return rows["title"].combine_chunks(), rows["byline"].combine_chunks()
+
+
 # --------------------------------------------------------------- sqlite ----
 def build_sqlite(out, serve, x, yn, level, half, recent, peak):
     path = serve / "papers.sqlite"
@@ -252,11 +264,11 @@ def build_sqlite(out, serve, x, yn, level, half, recent, peak):
       create table topics(topic integer primary key, name text, area int, subfield text);
     """)
     con = duckdb.connect()
-    rdr = con.execute(f"""
+    rdr = con.read_parquet(str(out / "papers.parquet")).query("papers", """
       select pid, id, doi, title, array_to_string(authors, '; ') as authors, n_authors, venue, year,
              strftime(date, '%Y-%m-%d') as date, type, topic, area, cites, n_refs, fwci,
              year_listed, adopted::int as adopted
-      from read_parquet('{out}/papers.parquet') order by pid""").fetch_record_batch(100_000)
+      from papers order by pid""").arrow(100_000)
     n = 0
     for batch in rdr:
         cols = [c.to_pylist() for c in batch.columns]
@@ -334,15 +346,7 @@ def main():
 
     n_tiles = maxL = None
     if not args.skip_tiles:
-        con = duckdb.connect()
-        st = con.execute(f"""
-          select title,
-                 array_to_string(authors[1:3], ', ') ||
-                   case when n_authors > 3 then ' +' || (n_authors - 3) else '' end as byline
-          from read_parquet('{out}/papers.parquet') order by pid""").fetch_arrow_table()
-        titles = st["title"].combine_chunks()
-        bylines = st["byline"].combine_chunks()
-        del st
+        titles, bylines = tile_strings(out)
         log("strings loaded; writing tiles")
         yr8 = np.clip(year - 1900, 0, 255).astype(np.uint8)
         n_tiles, maxL = build_tiles(out, serve, xi, yi, level, cites, area, half, recent, yr8,
@@ -351,11 +355,13 @@ def main():
 
     bands = json.loads((out / "bands.json").read_text())
     (serve / "bands.json").write_text(json.dumps(bands, separators=(",", ":")))
+    manifest = ROOT / "data" / "raw" / "manifest.json"
+    date = json.loads(manifest.read_text()).get("date") if manifest.is_file() else None
     meta = {
         "name": args.name, "papers": int(N), "edges": int(len(refs_dat)),
         "citations": int(total.sum()), "y0": Y0, "y1": Y1, "t0": T0, "tileK": TILE_K,
         "maxLevel": int(level.max()), "tiles": n_tiles, "lastYear": LAST_YEAR,
-        "source": "OpenAlex snapshot 2026-10-14 (CC0)",
+        "source": f"OpenAlex snapshot {date} (CC0)" if date else "OpenAlex (CC0)",
         "built": time.strftime("%Y-%m-%d %H:%M"),
         "label": bands.get("label", args.name),
         "short": MAP_SHORT.get(args.name, bands.get("label", args.name)),   # its name in the menu of maps
@@ -369,6 +375,11 @@ def main():
 
     if not args.skip_sqlite:
         build_sqlite(out, serve, x, yn, level, half, recent, peak)
+        files = mirror_files(ROOT / "data" / "raw")
+        if files:
+            build_links(serve, files)
+        else:
+            log("no complete link mirror, using DOI and search links (see pipeline/links.py)")
     if not partial:
         old = out / "serve.old"
         if old.exists():

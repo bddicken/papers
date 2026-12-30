@@ -135,7 +135,7 @@ def tidy_title(expr):
 
 def tidy_authors(expr):
     """SQL: 'Brown, Tom B.' -> 'Tom B. Brown' (only where there is exactly one comma)."""
-    return f"""list_transform({expr}, a -> case when a like '%, %' and length(a) - length(replace(a, ',', '')) = 1
+    return f"""list_transform({expr}, lambda a: case when a like '%, %' and length(a) - length(replace(a, ',', '')) = 1
                                               then regexp_replace(a, '^([^,]+), +(.+)$', '\\2 \\1') else a end)"""
 
 
@@ -173,13 +173,35 @@ def expansion_citers(con):
     path = RAW / "derived" / "expansion_citers.parquet"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        w = np.sort(ds.dataset(RAW / "works", format="parquet").to_table(columns=["id"])["id"].to_numpy())
-        r = ds.dataset(RAW / "refs", format="parquet").to_table(columns=["id"])["id"].to_numpy()
-        pos = np.minimum(np.searchsorted(w, r), len(w) - 1)
-        missing = r[w[pos] != r]
-        pq.write_table(pa.table({"id": missing}), path, compression="zstd")
-        log(f"  expansion-pack citing records: {len(missing):,} of {len(r):,} (cached)")
-    con.execute(f"create or replace table xpac as select id from '{path}'")
+        # On a first build, keep only one sorted array of work ids in memory.
+        # Restrict both scans to finished files after an interrupted download.
+        works = ds.dataset(sorted((RAW / "works").glob("*.parquet")), format="parquet")
+        refs = ds.dataset(sorted((RAW / "refs").glob("*.parquet")), format="parquet")
+        log("  identifying expansion-pack citations for all maps (one-time scan)")
+        w = np.empty(works.count_rows(), dtype=np.int64)
+        offset = 0
+        for batch in works.to_batches(columns=["id"]):
+            w[offset:offset + len(batch)] = batch.column(0).to_numpy()
+            offset += len(batch)
+        w.sort()
+        tmp = path.with_suffix(".tmp")
+        total = excluded = 0
+        next_report = 25_000_000
+        with pq.ParquetWriter(tmp, pa.schema([("id", pa.int64())]), compression="zstd") as writer:
+            for batch in refs.to_batches(columns=["id"]):
+                r = batch.column(0).to_numpy()
+                pos = np.minimum(np.searchsorted(w, r), len(w) - 1)
+                missing = r[w[pos] != r]
+                if len(missing):
+                    writer.write_table(pa.table({"id": missing}))
+                total += len(r)
+                excluded += len(missing)
+                if total >= next_report:
+                    log(f"  checked {total:,} citing records")
+                    next_report += 25_000_000
+        tmp.replace(path)
+        log(f"  expansion-pack citing records: {excluded:,} of {total:,} (cached)")
+    con.execute("create or replace table xpac as select id from read_parquet(?)", [str(path)])
 
 
 def log(msg, t0=[time.time()]):
@@ -200,23 +222,25 @@ def main():
     # scratch space for DuckDB spills: private to this run, removed at the end
     tmp = out / f"tmp-{os.getpid()}"
     tmp.mkdir(parents=True, exist_ok=True)
-    works = f"read_parquet('{RAW}/works/*.parquet')"
-    refs = f"read_parquet('{RAW}/refs/*.parquet')"
+    works = str(RAW / "works/*.parquet")
+    refs = str(RAW / "refs/*.parquet")
 
     con = duckdb.connect(str(out / "work.duckdb"))
-    con.execute(f"set memory_limit='{args.memory}'; set temp_directory='{tmp}'; set threads=8;"
-                "set preserve_insertion_order=false;")
+    con.execute("set memory_limit = ?", [args.memory])
+    con.execute("set temp_directory = ?", [str(tmp)])
+    con.execute("set threads=8; set preserve_insertion_order=false")
 
     # ---- taxonomy ---------------------------------------------------------
-    con.execute(f"""
+    con.execute("""
       create or replace table topics as
       select cast(substr(id, 23) as int) as topic, display_name as name,
              cast(regexp_extract(subfield.id, '(\\d+)$', 1) as int) as subfield,
              subfield.display_name as subfield_name,
              cast(regexp_extract(field.id, '(\\d+)$', 1) as int) as field,
              field.display_name as field_name
-      from read_parquet('{RAW}/taxonomy/topics/*.parquet')
-      qualify row_number() over (partition by id order by updated_date desc) = 1""")
+      from read_parquet(?)
+      qualify row_number() over (partition by id order by updated_date desc) = 1""",
+                [str(RAW / "taxonomy/topics/*.parquet")])
     # ---- which topics are on this map, and how they group into areas --------
     # Computer science has a hand-made grouping (areas.py). Any other OpenAlex
     # field is mapped with its subfields as the areas; a map of one or more
@@ -272,8 +296,8 @@ def main():
     con.execute(f"""
       create or replace table sel as
       select {cols}, w.topic, w.topic as own_topic, false as adopted, 0 as cs_in
-      from {works} w join topic_area ta on ta.topic = w.topic
-      where {quality}""")
+      from read_parquet(?) w join topic_area ta on ta.topic = w.topic
+      where {quality}""", [works])
     n_core = con.execute("select count(*) from sel").fetchone()[0]
     log(f"core: {n_core:,} papers")
 
@@ -283,10 +307,10 @@ def main():
         # something small; as one statement this spilled 60+ GB to disk)
         con.execute("create or replace table sel_t as select id, topic from sel")
         con.execute(PIN)
-        con.execute(f"""
+        con.execute("""
           create or replace table core_out as
           select r.id as src, unnest(r.refs) as dst
-          from {refs} r semi join sel_t s on s.id = r.id""")
+          from read_parquet(?) r semi join sel_t s on s.id = r.id""", [refs])
         con.execute(UNPIN)
         log(f"  references made by the core: {con.execute('select count(*) from core_out').fetchone()[0]:,}")
         con.execute(f"""
@@ -310,8 +334,8 @@ def main():
         con.execute(f"""
           insert into sel
           select {cols}, c.topic, w.topic as own_topic, true as adopted, c.cs_in
-          from {works} w join cand c on c.id = w.id
-          where {quality} and c.cs_in >= {ADOPT_SHARE} * greatest(w.cites, 1)""")
+          from read_parquet(?) w join cand c on c.id = w.id
+          where {quality} and c.cs_in >= {ADOPT_SHARE} * greatest(w.cites, 1)""", [works])
         con.execute(UNPIN)
         con.execute("drop table core_out; drop table cand; drop table agg; drop table votes; drop table sel_t")
         n_all = con.execute("select count(*) from sel").fetchone()[0]
@@ -323,7 +347,7 @@ def main():
               "type:'VARCHAR', cites:'INT', venue:'VARCHAR', authors:'VARCHAR[]', n_authors:'INT', gone:'BOOLEAN'}")
     if cache.exists():
         con.execute(f"""create or replace table fix_raw as
-                        select * from read_json('{cache}', format='newline_delimited', columns={schema})""")
+                        select * from read_json(?, format='newline_delimited', columns={schema})""", [str(cache)])
     else:
         con.execute("""create or replace table fix_raw (id bigint, canon bigint, title varchar, year int,
                          date varchar, doi varchar, type varchar, cites int, venue varchar, authors varchar[],
@@ -500,12 +524,12 @@ def main():
                    select id from sel union select id from merge_map where canon in (select id from sel)""")
     expansion_citers(con)
     con.execute(PIN)
-    con.execute(f"""
+    con.execute("""
       create or replace table inbound0 as
       select r.ref as dst, r.id as src, r.year as src_year
-      from (select id, year, unnest(refs) as ref from {refs}) r
+      from (select id, year, unnest(refs) as ref from read_parquet(?)) r
       semi join targets t on t.id = r.ref
-      anti join xpac x on x.id = r.id""")
+      anti join xpac x on x.id = r.id""", [refs])
     con.execute(UNPIN)
     con.execute("drop table xpac")
     con.execute("""
@@ -605,23 +629,23 @@ def main():
       left join retopic rt on rt.id = s.id
       join topic_area ta on ta.topic = coalesce(rt.topic, s.topic)
       left join redate r on r.id = s.id""")
-    con.execute(f"copy (select * from papers order by pid) to '{out}/papers.parquet' "
-                "(format parquet, compression zstd, row_group_size 200000)")
+    con.execute("copy (select * from papers order by pid) to ? "
+                "(format parquet, compression zstd, row_group_size 200000)", [str(out / "papers.parquet")])
     n = con.execute("select count(*) from papers").fetchone()[0]
     log(f"papers.parquet: {n:,} papers")
 
-    con.execute(f"""
+    con.execute("""
       copy (select s.pid as src, d.pid as dst
             from inbound e join idmap d on d.id = e.dst join idmap s on s.id = e.src
             where s.pid <> d.pid)
-      to '{out}/edges.parquet' (format parquet, compression zstd)""")
-    e = con.execute(f"select count(*) from '{out}/edges.parquet'").fetchone()[0]
+      to ? (format parquet, compression zstd)""", [str(out / "edges.parquet")])
+    e = con.execute("select count(*) from read_parquet(?)", [str(out / "edges.parquet")]).fetchone()[0]
     log(f"edges.parquet: {e:,} in-corpus citations")
 
     con.execute(f"""
       copy (select d.pid, h.year, h.n from h join idmap d on d.id = h.id
             where h.year between {MIN_YEAR} and {MAX_YEAR} order by pid, year)
-      to '{out}/hist.parquet' (format parquet, compression zstd)""")
+      to ? (format parquet, compression zstd)""", [str(out / "hist.parquet")])
     log("hist.parquet written")
     con.execute("drop table inbound; drop table sel; drop table redate; drop table counts; drop table retopic; drop table tdup; drop table rdup; drop table h; drop table hot; drop table suspect; drop table ovr; drop table hand_merge; drop table gone")
     con.close()

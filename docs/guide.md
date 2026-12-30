@@ -1,6 +1,6 @@
 # Papers guide
 
-[Overview](../README.md) · [Run locally](#run-it) · [Build a map](#rebuild-the-data) · [Checks](#checks) · [Data limitations](#known-limitations)
+[Overview](../README.md) · [Download the maps](#install-the-finished-maps) · [Run locally](#run-it) · [Build a map](#rebuild-the-data) · [Checks](#checks) · [Data limitations](#known-limitations)
 
 Every paper of a field placed on one zoomable map: time runs vertically,
 research areas flow as streams from left to right, dot size is citations, and
@@ -69,6 +69,11 @@ one width (`MAP_SHORT` in `pipeline/names.py`).
 - **Click a paper** to see what it cites, what cites it, and how its citations
   accumulated year by year (a fast burn, a slow burn, still rising...), charted
   in the detail pane.
+- **Read paper** opens a known open-access copy, sometimes a preprint or a
+  page linking to the full text. **Paper page** uses the DOI. **Source page**
+  opens a publisher or repository record. Access on those pages varies.
+  **Scholar** searches for other copies and **OpenAlex** opens the metadata.
+  If no direct link is available, the first action is **Find on Scholar**.
 - **Its lineage** traces the most cited work it builds on back four
   generations, and the most cited work that builds on it.
 - **Hover a paper** to sketch its strongest links without selecting it.
@@ -148,12 +153,47 @@ one width (`MAP_SHORT` in `pipeline/names.py`).
 - Views are shareable: the address carries the camera, the selected paper and
   the display settings.
 
+## Install the finished maps
+
+The [data release](https://github.com/bddicken/papers/releases/tag/maps-2026-10-14-v1)
+contains the five maps built from the October 14, 2026 OpenAlex snapshot,
+including the corrected records and additional reading links. Use this version
+to keep shared paper ids, rankings and links consistent across machines.
+
+Install [Bun](https://bun.sh/) and `tar` on macOS or Linux. Downloads come
+directly from GitHub without a login. Choose one command to run from the
+repository root.
+
+| Map | Setup command | Download |
+|---|---|---:|
+| All five | `./setup.sh --prebuilt` | 18.15 GB |
+| Computer science | `./setup.sh --prebuilt cs` | 8.52 GB |
+| Aerospace | `./setup.sh --prebuilt aero` | 1.47 GB |
+| Civil and structural | `./setup.sh --prebuilt civil` | 1.69 GB |
+| Biomedical | `./setup.sh --prebuilt biomed` | 2.16 GB |
+| Electrical and electronic | `./setup.sh --prebuilt ee` | 4.31 GB |
+
+Allow about 40 GB free for all five, or 25 GB for computer science alone.
+The installer needs no Python environment. For each map, it uses the tag
+and SHA-256 checksums in [maps.json](../tools/maps.json) to download and
+verify the parts. It unpacks the map into a temporary folder, moves the
+finished `serve/` directory into `data/build/<name>/` and removes the parts.
+If interrupted, rerun the same command to reuse verified parts and installed
+maps. Existing maps are kept. To switch a map to the release version, move
+its existing `data/build/<name>/` folder aside first.
+
+The download includes all four views, search, citations and reading links.
+For the source data or a different research field, use the
+[public OpenAlex build](#rebuild-the-data) instead.
+
 ## Run it
 
 Run commands from the repository root. Install [Bun](https://bun.sh/) and
-put at least one built map in `data/build/<name>/serve/`. For a new map,
-follow [Rebuild the data](#rebuild-the-data) first. If the maps live elsewhere,
-set `PAPERS_BUILD` to the directory containing the map folders.
+[download](#install-the-finished-maps) or [build](#rebuild-the-data) a map
+first. If you already have a built map, put its `serve/` folder in
+`data/build/<name>/` or set
+`PAPERS_BUILD` to the directory containing the map folders when starting
+the server.
 
 ```sh
 ./start.sh        # builds the web app if needed, then serves every built map on http://localhost:4600
@@ -166,63 +206,120 @@ Bun server on port 4600.
 cd web && bun run dev          # http://localhost:4610
 ```
 
-## Rebuild the data
+## Add reading links to existing maps
 
-Skip this section if you have a built map. A fresh build needs Python 3.9+
-and substantial disk space. The OpenAlex mirror alone takes about 45 GB.
-The build also writes a working database, temporary files and the map itself.
+New builds include reading links. Older maps work with DOI, Scholar and
+OpenAlex links alone. To add open copies and source pages, keep the original
+`data/raw/manifest.json` if you have it so the links come from the same
+OpenAlex snapshot. If you only copied the maps, prepare the Python tools first.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install duckdb pyarrow numpy zstandard
+.venv/bin/python -m pip install -r pipeline/requirements.txt
 ```
 
-For a fresh checkout, save the works manifest and topic taxonomy first.
-The pipeline uses the manifest to number its local files, so keep it with
-the corresponding snapshot.
+Then download just the reading links and update all built maps.
 
 ```sh
-.venv/bin/python - <<'PY'
-import json
-from pathlib import Path
-from urllib.request import urlopen
-
-base = "https://openalex.s3.amazonaws.com/data/parquet/"
-raw = Path("data/raw")
-topics = raw / "taxonomy" / "topics"
-topics.mkdir(parents=True, exist_ok=True)
-manifest = raw / "manifest.json"
-if not manifest.exists():
-    manifest.write_bytes(urlopen(base + "works/manifest.json").read())
-for entry in json.load(urlopen(base + "topics/manifest.json"))["files"]:
-    url = entry["url"].replace("s3://openalex/", "https://openalex.s3.amazonaws.com/")
-    date, name = url.rsplit("/", 2)[-2:]
-    path = topics / (date.removeprefix("updated_date=") + "_" + name)
-    if not path.exists():
-        path.write_bytes(urlopen(url).read())
-PY
+.venv/bin/python pipeline/fetch_openalex.py --links-only
+.venv/bin/python pipeline/links.py --all       # or --name cs for one map
 ```
 
-Fetch the works and references, then build the computer science map. The
-fetcher skips completed files when you run it again.
+The first command reads just the link metadata from S3. It resumes interrupted
+downloads in `data/raw/links/` (about 14 GB for the October 2026 snapshot).
+The second matches the works in each `serve/papers.sqlite` and atomically
+replaces `serve/links.sqlite`. It reports
+how many entries have open copies, other source pages, only a DOI or only
+search and metadata links. It respects `PAPERS_BUILD`. A running server picks
+up the new index on the next paper request. The graph, tiles, search index
+and shared paper ids stay intact.
+
+For additional open copies, run `.venv/bin/python pipeline/refresh_copies.py`
+between those two commands. It uses the built maps' `papers.parquet` files,
+downloads public article identifiers from PubMed Central and reads selected
+arXiv metadata with DuckDB's `httpfs` extension. With the full OpenAlex mirror
+present it also looks for copies in other fields. It saves the matches in
+`data/raw/repair/copies.parquet`. Subsequent bakes and link updates reuse
+that file offline.
+
+Add `--refresh-missing` to the second command to check the live OpenAlex API
+for alternate locations where neither a DOI nor a usable link was found.
+It checks alternate copies and recognized repository identifiers in batches
+of up to 100 work ids per request. It respects the API rate limit and caches
+successful matches in `data/raw/repair/links.jsonl`. Keep that cache with the
+snapshot to reuse matches offline, including records later removed from the API.
+
+The project includes replacements for retired conference and repository
+links in `pipeline/archived_links.jsonl`. Each row holds an OpenAlex work id,
+a URL and a flag for open access. These are used only when a work has no
+DOI or other usable location. For example, old IAEE conference links were
+matched by title, author and year to the item numbers in the
+[proceedings catalog](https://iaee.org/events/energy-expectations-and-uncertainty/proceedings?query=C16BER-151RIC).
+
+Both caches and the link indexes are generated data. To deploy the same
+links elsewhere, copy each map's `serve/links.sqlite` with the rest of
+`serve/`. To reproduce them locally, keep the two caches with the mirror.
+
+## Rebuild the data
+
+On macOS or Linux, install Python 3.9+ with `venv`, pip and SQLite FTS5,
+plus [Bun](https://bun.sh/) for the web app. From the root of a fresh clone,
+choose **one** setup command. No OpenAlex account, API key or AWS credentials
+are needed.
 
 ```sh
-.venv/bin/python pipeline/fetch_openalex.py
-pipeline/build.sh cs
-./start.sh
+./setup.sh                  # computer science (default)
+./setup.sh --all            # computer science and the four engineering maps
+./setup.sh aero             # one map by name: cs, aero, civil, biomed or ee
+./setup.sh --download-only  # just the shared data for custom builds
 ```
+
+Once you have built a map, run `./start.sh` and open
+[localhost:4600](http://localhost:4600). On subsequent starts you can skip setup.
+
+### What setup downloads
+
+The public build creates a local `.venv`, installs the
+[pipeline dependencies](../pipeline/requirements.txt), and reads the public
+OpenAlex [works manifest](https://openalex.s3.amazonaws.com/data/parquet/works/manifest.json)
+and [topics manifest](https://openalex.s3.amazonaws.com/data/parquet/topics/manifest.json).
+It downloads the topic taxonomy and reads selected columns of each works
+file, including references and reading links. All five maps share the same
+mirror in `data/raw/`. Setup builds the requested maps in `data/build/`
+and checks their graphs, search indexes, paper links and a sample of map tiles.
+
+- Allow several hours on the first run. The October 2026 snapshot needs about
+  60 GB for the mirror. Allow about 100 GB free for the computer science build
+  or 130 GB for all five, including temporary files. The network transfer is
+  larger than the compressed files saved locally.
+- To resume a download, rerun the same command. It skips completed files and
+  built maps. Keep `data/raw/manifest.json` with the numbered files and
+  `data/raw/taxonomy/topics.json` with the topic files. To change snapshots,
+  start with an empty `data/raw/` so the files stay together.
+- Set `WORKERS=4` to reduce parallel downloads or `MEMORY=6GB` to lower
+  DuckDB's memory budget, for example `WORKERS=4 MEMORY=6GB ./setup.sh`.
+  Other stages also need memory. Set `PYTHON=python3.12` on the first run
+  to choose the Python executable.
+- Public snapshots change. Paper counts, ranks and reading links can vary
+  by snapshot and by the optional metadata corrections and
+  [archive lookups](#add-reading-links-to-existing-maps). Setup only
+  downloads data from OpenAlex.
+
+To rebuild a map from an existing mirror, run `pipeline/build.sh cs`
+(or another map name). To repeat just the download in an existing environment,
+use `.venv/bin/python pipeline/fetch_openalex.py`.
 
 ### Individual stages
 
 To check titles against the live API before building the map, run these
-steps in place of `pipeline/build.sh cs`.
+steps after `./setup.sh --download-only` in place of `pipeline/build.sh cs`.
 
 ```sh
 .venv/bin/python pipeline/corpus.py --name cs   # select the papers, build the citation graph
 .venv/bin/python pipeline/repair.py --name cs   # optional: re-verify the top papers against the live API
 .venv/bin/python pipeline/corpus.py --name cs   #   ...and apply what it found
 .venv/bin/python pipeline/layout.py --name cs   # place every paper on the map
-.venv/bin/python pipeline/bake.py   --name cs   # tiles, search index, graph files -> data/build/cs/serve
+.venv/bin/python pipeline/bake.py   --name cs   # tiles, search, reading links and graph -> data/build/cs/serve
 .venv/bin/python pipeline/lenses.py --name cs   # tiles of the other arrangements
 ```
 
@@ -247,15 +344,17 @@ up every `data/build/<name>/serve` it finds; open one with `/?map=<name>`.
 Computer science has hand-made areas and colour groups (`pipeline/areas.py`);
 for any other map the areas come from OpenAlex's taxonomy and the eight colour
 groups are cut from the citation structure automatically. Field and subfield
-ids are in `data/raw/taxonomy`.
+ids are in the topics under `data/raw/taxonomy/topics/`.
 
 | stage | what it does |
 |---|---|
-| `fetch_openalex.py` | The OpenAlex snapshot is 744 GB of Parquet on S3, mostly abstracts and affiliations. This range-reads only the columns the map needs (titles, dates, topics, authors, venues, reference lists) for all 320M works, so other fields can be mapped later without downloading again. Resumable. |
+| `fetch_openalex.py` | The OpenAlex snapshot is 744 GB of Parquet on S3, mostly abstracts and affiliations. This range-reads only the columns the map needs (titles, dates, topics, authors, venues, reading links, reference lists), so other fields can be mapped later without downloading again. Resumable. |
 | `corpus.py` | Picks the papers: everything whose primary topic is in the field, plus papers from other fields that it leans on heavily (for CS: convex optimization, the EM algorithm, information theory). Merges duplicate records (preprint and published version, editions of a book, and reviews of a book that carry the book's citations), recounts citations from the reference lists (ignoring OpenAlex's 22M "expansion pack" repository records, which its own counts ignore too), re-dates later editions, drops records that are really a proceedings volume. |
 | `repair.py` | The snapshot has some famous papers filed under the wrong title. The live API has them right and knows which records were merged, so this checks the most cited papers against it. Free API budget is ~100k papers per day; the script is resumable. |
 | `layout.py` | y = date. x = position in "idea space": areas are ordered so that areas citing each other are neighbours, papers slide toward what they cite and are cited by, and each year is stretched to fill the width so a stream's width is that area's share of the year. |
 | `bake.py` | Writes a quadtree of map tiles (each paper in exactly one tile; a tile holds the most cited papers of its square that no coarser tile holds), the citation graph as flat CSR files, per-paper citation histories, and a SQLite database with full-text search. |
+| `links.py` | Called by `bake.py` when the link mirror is complete. Uses OpenAlex work ids and checks the DOI against any corrections. Prefers open PDFs, arXiv copies and open landing pages. For other works it keeps a source link when available and uses the existing DOI. Only paper details fetch a location. |
+| `refresh_copies.py` | Optional bulk cross-check against public archives and the rest of the OpenAlex mirror. Run after selecting the papers and before baking or updating links. |
 | `lenses.py` | The other arrangements. A paper's place in each is a formula over numbers the app already has (citations, recent share, half-life, year), so only a tile pyramid per arrangement is written (~1 GB each for the CS map). In the two sorted by citations a tile takes the rightmost papers of its square first, and the app draws each row only as far left as its tiles are complete, so the edge of the cloud is always "everything at least this cited" and moves left as you zoom in. |
 
 `pipeline/areas.py` holds the hand-made mapping from OpenAlex's ~300 CS topics
@@ -302,12 +401,14 @@ Everything a browser needs is static or cheap to serve:
 - `web/dist` (about 65 KB of script, gzipped) and each map's `serve/tiles` directory
   and `tileindex.bin` (and the same under `serve/lens/<name>/`) are plain files; tiles are stored gzip-compressed and
   must be sent with `Content-Encoding: gzip`. They can sit on any CDN.
-- The API (`/api/...`) needs the Bun server with the rest of `serve/`: about
-  12 GB of disk and 0.5 GB of memory for the computer-science map, much less
-  for the others. Maps load on first use.
+- The API (`/api/...`) needs the Bun server with the rest of `serve/`, including
+  `links.sqlite` for reading links. The computer science map takes about 14 GB
+  of disk and 0.5 GB of memory. All five `serve/` folders take about 31 GB
+  together. Maps load on first use.
 
-So one small VM (2 GB of memory, 20 GB of disk) runs all of it:
-`PORT=80 ./start.sh` behind any TLS proxy. Nothing is written at run time.
+Only the build machine needs the raw mirror and intermediate files. On the
+host, put each `serve/` folder in `data/build/<name>/` and run `./start.sh`
+behind a TLS proxy. The server reads the maps without modifying them.
 
 ## Checks
 
@@ -316,6 +417,10 @@ once and leave the app running in another terminal.
 
 ```sh
 .venv/bin/python pipeline/check.py --name cs   # a build's files agree with each other (counts, graph, tiles, search)
+.venv/bin/python pipeline/test_setup.py         # offline setup, interrupted downloads and map selection
+.venv/bin/python pipeline/test_links.py         # offline import, matching, URL checks and backfill
+bun test tools/paperLinks.test.ts              # link order, fallbacks and DOI encoding
+bun test tools/installMaps.test.ts             # offline download integrity and retry checks
 bun tools/smoke.mjs                            # every map: draw, search, select, lineage, Discover, colour modes, time ranges, arrangements
 BROWSER=webkit bun tools/smoke.mjs             # the same in Safari's engine
 bun tools/styles.mjs                           # style menu, motion, hover, shared views, filters and phone layout
@@ -329,6 +434,7 @@ FFMPEG=/path/to/ffmpeg bun tools/record.mjs tools/clips.mjs out/   # screen reco
 ## Layout of the repo
 
 ```
+setup.sh    install finished maps or build and check them from OpenAlex
 pipeline/   Python: download, corpus, layout, bake, lenses
 server/     Bun: static tiles + JSON API (search, paper details, neighbours)
 web/        Vite + Preact + WebGL2 front end
@@ -339,8 +445,51 @@ data/build  built maps, one directory per corpus (generated)
 
 ## Data
 
-Paper metadata and citations come from the OpenAlex snapshot of 2026-10-14
-(CC0). No paper full texts or abstracts are downloaded or stored.
+The finished maps use the OpenAlex snapshot of 2026-10-14 (CC0). Public builds
+use the snapshot in the OpenAlex manifest at first download. No paper full
+texts or abstracts are stored.
+
+The [finished release](https://github.com/bddicken/papers/releases/tag/maps-2026-10-14-v1)
+has 28,271,071 map entries. Of those, 9,284,471 have a known open copy,
+18,986,100 more have a DOI or source page, and 500 have only search and
+metadata links. A paper can appear on more than one map. These counts
+describe the links in the index. External sites can change or restrict access.
+
+To package a future version after checking all five maps, run
+`python3 pipeline/package_maps.py <new-tag> data/releases/<new-tag>` with
+`zstd` installed. This only writes files locally. Each archive includes the
+files the server reads under `serve/`. Copy the generated `maps.json` into
+`tools/` for the corresponding checkout. The release with that tag
+needs the matching `maps.json` and all the `.tar.zst.part-*` files.
+
+Reading links use [OpenAlex locations](https://help.openalex.org/data/locations/).
+The importer looks for PDFs marked open, including copies outside the preferred
+location. It also recognizes arXiv identifiers, ACM article DOIs
+([ACM's open-access policy](https://libraries.acm.org/binaries/content/assets/libraries/acmo/tbi-an-acm-digital-library-flyer-a4-mar25.pdf)),
+[ACL Anthology identifiers](https://aclanthology.org/faq/), RFC numbers and
+open proceedings PDFs such as [CEUR-WS](https://ceur-ws.org/). It translates
+old CNKI, [CQVIP](https://www.wikidata.org/wiki/Property:P8925) and NASA report
+addresses using their article identifiers. A few landmark papers have checked
+copies in `overrides.py`. A PDF without evidence of free access gets a
+**Source page** label.
+
+The optional archive lookup uses the [PubMed Central identifier list](https://pmc.ncbi.nlm.nih.gov/tools/ftp/)
+and an [arXiv metadata snapshot](https://huggingface.co/datasets/librarian-bots/arxiv-metadata-snapshot).
+It accepts only an unambiguous DOI or PubMed ID match to a live PMC article,
+or a DOI match to an arXiv record with a matching title. Embargoed articles
+are excluded.
+
+With the build files present, the index can also use arXiv records merged in
+`work.duckdb` and open copies of the same work indexed separately in
+`papers.parquet`. Separate records must have the same title and complete
+author list. An arXiv match needs a title of at least 20 characters and years
+within two years of each other. Other matches need at least 30 characters,
+the same year and at least one record without a DOI. Ambiguous matches are
+skipped. A map with only `serve/` can still be upgraded from the snapshot.
+
+External links can change or lead to a catalog entry. Some publishers require
+a subscription. The app makes no requests to those sites until someone
+follows a link.
 
 ## Known limitations
 
