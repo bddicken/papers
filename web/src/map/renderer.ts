@@ -7,6 +7,8 @@
 import { rgb, type ColorMode, type Theme } from "./theme";
 import { program } from "./gl";
 import { EDGE_STRIDE, POINT_STRIDE, type Tile } from "./tiles";
+import { BOUNCE_LIFT, radius } from "./view";
+import type { Warp } from "./warp";
 
 /** samples down the screen of the masked-lens boundary (see PapersMap.rowCuts) */
 export const CUT_N = 33;
@@ -152,15 +154,20 @@ void main() {
     return;
   }
   if (u_along > 0.5) {
-    // a link is about as long as the way round its control polygon
-    float way = abs(c.x - u_origin.x) + abs(c.y - u_origin.y);
+    // Measure from the drawn origin, so filtering never delays the
+    // highlighted paper itself. Only its neighbours should fade in.
+    vec2 origin = u_origin;
+    if (u_own > 0.5) origin.x += warpAt(origin).x;
+    vec2 delta = abs(c - origin);
+    float way = delta.x + delta.y * abs(u_turn);
     vis *= way < 1.0 ? 1.0 : smoothstep(0.8, 0.95, u_wave / way);
   } else vis *= 1.0 - smoothstep(u_wave - 50.0, u_wave, abs(c.y - u_origin.y));
   if (u_lens.x != u_lens.y) c.x = mix(lensX(u_lens.x, c.x, c.y), lensX(u_lens.y, c.x, c.y), u_mix);
   float r = min(46.0, 0.6 + size * u_paperBoost) * u_grow;
+  c.y *= u_turn;
   if (u_bounce.z != 0. && distance(c, u_bounce.xy) < .55) {
     r += u_bounce.z;
-    c.y -= .53 * u_bounce.z;
+    c.y -= ${BOUNCE_LIFT} * u_bounce.z;
   }
   // Vitality: citations in the last three years against the paper's own
   // lifetime pace. 1 = arriving as fast as ever; near 0 = nobody cites it now.
@@ -172,7 +179,6 @@ void main() {
   float ext = halo > 0.02 ? 3.0 + r * 1.15 : 0.0;
   v_halo = halo;
   v_span = r + 1.0 + ext;
-  c.y *= u_turn;
   vec2 p = c + a_corner * v_span;
   gl_Position = vec4(p / (u_res * 0.5) * vec2(1.0, -1.0), 0.0, 1.0);
   v_uv = a_corner;
@@ -208,13 +214,22 @@ uniform bool u_dark;
 uniform float u_add;     // 1: a dark surface, where light adds up; 0: ink on paper
 out vec4 o;
 
+// Keep each contour in place, but smooth it in device pixels. Otherwise
+// browser zoom magnifies the soft edge along with the paper.
+float contour(float lo, float hi, float d, float pixel) {
+  float mid = .5 * (lo + hi);
+  float aa = .5 * (hi - lo) * pixel;
+  return smoothstep(mid - aa, mid + aa, d);
+}
+
 // A paper says three things: its colour, how much it has been cited (its
 // size), and whether it is still in use (solid, with a halo while it gains) or
 // no longer cited (hollow, only its rim left).
 void main() {
   vec2 q = v_uv * v_span;
   float d = length(q);
-  float body = 1.0 - smoothstep(v_r - 0.6, v_r + 0.4, d);
+  float pixel = min(1., fwidth(q.x));
+  float body = 1.0 - contour(v_r - 0.6, v_r + 0.4, d, pixel);
   // how much structure a dot of this size can carry
   float fine = smoothstep(2.6, 5.2, v_r);
   // light beyond the edge
@@ -228,9 +243,9 @@ void main() {
   // a thin ring in the surface colour keeps overlapping dots apart
   float gap = clamp((v_r - 2.2) * 0.45, 0.0, 1.3);
   float ri = v_r - gap;
-  float inner = 1.0 - smoothstep(ri - 0.6, ri + 0.4, d);
+  float inner = 1.0 - contour(ri - 0.6, ri + 0.4, d, pixel);
   float rimW = clamp(v_r * 0.2, 1.0, 1.7);
-  float rim = smoothstep(ri - rimW - 0.5, ri - rimW + 0.5, d);
+  float rim = contour(ri - rimW - 0.5, ri - rimW + 0.5, d, pixel);
   float fill = mix(flat_, mix(mix(0.13, 1.0, v_live), mix(0.8, 1.0, v_live), rim), fine);
   vec3 c = mix(u_surface, v_color, inner * fill);
   if (u_paint > 0.) {
@@ -238,8 +253,8 @@ void main() {
     // and the water beneath it. A hollow paper still lets the current through.
     vec3 pigment = u_dark ? mix(v_color, vec3(.94, .99, .99), .56) : mix(v_color * .57, u_surface, .055);
     float depth = v_r - d;
-    float edge = smoothstep(-1., min(1.42, v_r * .37), depth);
-    float hollow = smoothstep(.45, clamp(v_r * .28, 1.9, 3.), depth);
+    float edge = contour(-1., min(1.42, v_r * .37), depth, pixel);
+    float hollow = contour(.45, clamp(v_r * .28, 1.9, 3.), depth, pixel);
     float opacity = edge * (.93 - .81 * hollow * fine * (1. - v_live));
     // A soft, translucent shadow separates overlapping papers without
     // cutting a hard outline around small dots or filling hollow ones.
@@ -389,14 +404,21 @@ in float v_half;
 in vec3 v_color;
 in float v_dist;
 in float v_front;
+uniform vec4 u_disc;     // highlighted centre, radius and feather in drawing-buffer pixels
 uniform float u_add;     // how far links add light instead of covering what is under them
 out vec4 o;
 void main() {
-  float a = min(1.0, v_alpha) * (1.0 - smoothstep(v_half - 0.5, v_half + 0.5, abs(v_side)));
+  float aa = .5 * min(1., fwidth(v_side));
+  float a = min(1.0, v_alpha) * (1.0 - smoothstep(v_half - aa, v_half + aa, abs(v_side)));
   // the growing end of a link that is drawing itself is a little brighter
   float lead = smoothstep(v_front - 110.0, v_front - 10.0, v_dist);
   a *= (1.0 - smoothstep(v_front - 10.0, v_front, v_dist)) * (1.0 + 2.4 * lead * lead);
   a = min(a, 1.0);
+  // Even a hollow or translucent paper should hide its own strokes.
+  if (u_disc.z > 0.0) {
+    float d = distance(gl_FragCoord.xy, u_disc.xy);
+    a *= smoothstep(u_disc.z - u_disc.w, u_disc.z + u_disc.w, d);
+  }
   o = vec4(v_color * a, a * (1.0 - u_add));
 }`;
 
@@ -437,6 +459,7 @@ export interface Highlight {
   /** world position everything below is relative to */
   ox: number;
   oy: number;
+  cites: number;
   /** [x, y, cites, slot, half-life, recent share, year - 1900] per paper, relative to (ox, oy) */
   points: Float32Array;
   /** [srcX, srcY, dstX, dstY, 0, citations, colour slot, 0] per link, relative to (ox, oy) */
@@ -481,7 +504,7 @@ export interface FrameParams {
    * how far along its slide, its time axis (t0, first year, base), and whether
    * what is drawn is stored in field positions (a tile can say otherwise: DrawTile.own).
    */
-  warp: { mix: number; time: [number, number, number]; own: boolean } | null;
+  warp: { transform: Warp; own: boolean } | null;
 }
 
 const MODE_ID: Record<ColorMode, number> = { area: 0, halflife: 1, recent: 2, pace: 3 };
@@ -496,8 +519,8 @@ export class Renderer {
   private strip: WebGLBuffer;
   private stripLo: WebGLBuffer;
   private theme!: Theme;
-  /** slot 0: the selected paper and its links; slot 1: the hover preview (links only) */
-  private his: ({ pointVao: WebGLVertexArrayObject; pointBuf: WebGLBuffer; edgeVao: WebGLVertexArrayObject; edgeBuf: WebGLBuffer; np: number; ne: number; ox: number; oy: number; rich: boolean } | null)[] = [null, null];
+  /** slot 0: the selected paper and its links; slot 1: the hover preview */
+  private his: ({ pointVao: WebGLVertexArrayObject; pointBuf: WebGLBuffer; edgeVao: WebGLVertexArrayObject; edgeBuf: WebGLBuffer; np: number; ne: number; ox: number; oy: number; cites: number; rich: boolean } | null)[] = [null, null];
   stats = { points: 0, edges: 0, tiles: 0 };
   private warpTex: WebGLTexture | null = null;
   private warpSize: [number, number] = [0, 0];
@@ -512,7 +535,7 @@ export class Renderer {
     this.pu.u_dark = gl.getUniformLocation(this.pointProg, "u_dark");
     for (const n of ["u_origin", "u_scale", "u_res", "u_boost", "u_paperBoost", "u_paint", "u_alpha", "u_grow", "u_cut", "u_visFloor", "u_mask", "u_mode", "u_slots", "u_ramp", "u_muted", "u_now", "u_surface", "u_lens", "u_mix", "u_lp", "u_cutx", "u_masked", "u_glow", "u_wave", "u_add", "u_along", ...WARP_U])
       this.pu[n] = gl.getUniformLocation(this.pointProg, n);
-    for (const n of ["u_origin", "u_scale", "u_res", "u_lod", "u_cut", "u_perPaper", "u_reach", "u_boost", "u_alpha", "u_width", "u_along", "u_mask", "u_color", "u_slots", "u_tint", "u_weigh", "u_cutx", "u_masked", "u_add", "u_wave", ...WARP_U])
+    for (const n of ["u_origin", "u_scale", "u_res", "u_lod", "u_cut", "u_perPaper", "u_reach", "u_boost", "u_alpha", "u_width", "u_along", "u_disc", "u_mask", "u_color", "u_slots", "u_tint", "u_weigh", "u_cutx", "u_masked", "u_add", "u_wave", ...WARP_U])
       this.eu[n] = gl.getUniformLocation(this.edgeProg, n);
 
     this.quad = gl.createBuffer()!;
@@ -655,7 +678,7 @@ export class Renderer {
     const edgeBuf = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuf);
     gl.bufferData(gl.ARRAY_BUFFER, h.edges, gl.STATIC_DRAW);
-    this.his[slot] = { pointBuf, edgeBuf, pointVao: this.pointVao(pointBuf), edgeVao: this.edgeVao(edgeBuf, EDGE_STRIDE, true), np, ne: h.edges.length / 8, ox: h.ox, oy: h.oy, rich: !!h.rich };
+    this.his[slot] = { pointBuf, edgeBuf, pointVao: this.pointVao(pointBuf), edgeVao: this.edgeVao(edgeBuf, EDGE_STRIDE, true), np, ne: h.edges.length / 8, ox: h.ox, oy: h.oy, cites: h.cites, rich: !!h.rich };
   }
 
   /** masked-lens row boundaries, from world x to px from the viewport centre */
@@ -691,7 +714,8 @@ export class Renderer {
     gl.uniform2i(u.u_wn, on ? this.warpSize[0] : 0, this.warpSize[1]);
     gl.uniform4f(u.u_wv, f.wox, f.kx, f.woy, f.ky);
     if (on) {
-      gl.uniform4f(u.u_wt, f.warp!.time[0], f.warp!.time[1], f.warp!.time[2], f.warp!.mix);
+      const { time, mix } = f.warp!.transform;
+      gl.uniform4f(u.u_wt, time[0], time[1], time[2], mix);
     }
   }
 
@@ -800,6 +824,7 @@ export class Renderer {
       gl.uniform1f(this.eu.u_add, th.link.add);
       gl.uniform1f(this.eu.u_wave, 1e9);
       gl.uniform1f(this.eu.u_along, 0);
+      gl.uniform4f(this.eu.u_disc, 0, 0, 0, 0);
       let rows: Float32Array | null | undefined;
       for (const it of items) {
         const t = it.tile;
@@ -837,6 +862,7 @@ export class Renderer {
       if (!hi || !f.highlights) continue;
       const ox = f.wox + hi.ox * f.kx;
       const oy = f.woy + hi.oy * f.ky;
+      const boost = f.paperBoost * (slot === 1 ? 1 : 1.15);
       if (hi.ne) {
         gl.useProgram(this.edgeProg);
         gl.uniform2f(this.eu.u_res, f.w, f.h);
@@ -863,6 +889,12 @@ export class Renderer {
         gl.uniform1f(this.eu.u_add, th.link.addHi * (tide ? .44 : 1));
         gl.uniform1f(this.eu.u_wave, f.waves[slot]);
         gl.uniform1f(this.eu.u_along, 1);
+        // Clip at the bouncing paper's rim. gl_FragCoord starts at the bottom left.
+        const bounce = slot === 1 ? f.bounce?.[2] ?? 0 : 0;
+        const cx = f.warp?.own ? f.wox + f.warp.transform.x(hi.ox, hi.oy) * f.kx : ox;
+        const cy = oy * f.turn - BOUNCE_LIFT * bounce;
+        gl.uniform4f(this.eu.u_disc, (.5 + cx / f.w) * gl.drawingBufferWidth, (.5 - cy / f.h) * gl.drawingBufferHeight,
+          (radius(hi.cites, boost) + bounce) * f.dpr, .5);
         gl.bindVertexArray(hi.edgeVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, verts, hi.ne);
       }
@@ -877,7 +909,7 @@ export class Renderer {
         gl.uniform1f(this.pu.u_glow, th.halo);
         gl.uniform1f(this.pu.u_wave, f.waves[slot]);
         gl.uniform1f(this.pu.u_along, 1);
-        gl.uniform1f(this.pu.u_paperBoost, f.paperBoost * (slot === 1 ? 1 : 1.15)); // a selection's papers stand out; a hovered paper is redrawn as it is, over its links
+        gl.uniform1f(this.pu.u_paperBoost, boost);
         gl.uniform1i(this.pu.u_mask, slot === 1 ? f.mask : 255);
         gl.bindVertexArray(hi.pointVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, hi.np);

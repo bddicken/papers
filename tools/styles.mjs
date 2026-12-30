@@ -72,6 +72,29 @@ try {
   assert.equal(await page.evaluate(() => window.__map.water.raf), 0, "reduced motion should stop the current");
   assert.equal(await page.locator(".lens").evaluate(el => getComputedStyle(el, "::before").transitionDuration), "0s");
 
+  // A wrapped title may need to move to either side. Keep the final
+  // bounds in sync with the label layer, even after narrowing the card.
+  const cardAt = (fraction, short = false) => page.evaluate(async ([fraction, short]) => {
+    const m = window.__map, v = m.view;
+    const sx = v.w * fraction, sy = v.h - 145;
+    const title = short ? "Short title" : "A longer title that wraps over multiple lines. ".repeat(5);
+    m.events.hover({ ...m.makeHit(m.drawList[0].tile, 0), sx, sy, title, byline: "A. Author", cites: 100 });
+    await new Promise(requestAnimationFrame);
+    const card = document.querySelector(".tip"), css = getComputedStyle(card);
+    const { x0, y0, x1, y1 } = m.tip;
+    if (x0 < 0 || x1 > v.w || y0 < 0 || y1 > v.h) throw new Error("hover card clipped");
+    if (Math.abs(card.offsetLeft - x0) > 1 || Math.abs(card.offsetTop - y0) > 1
+      || Math.abs(card.offsetWidth - (x1 - x0)) > 1 || Math.abs(card.offsetHeight - (y1 - y0)) > 1)
+      throw new Error("label layer has stale card bounds");
+    if (css.borderTopStyle !== "solid" || !(css.backdropFilter || css.webkitBackdropFilter)?.includes("blur("))
+      throw new Error("hover card lost its border or backdrop blur");
+    m.events.hover(null);
+    return y0 > sy ? "below" : y1 < sy ? "above" : x0 > sx ? "right" : x1 < sx ? "left" : "overlap";
+  }, [fraction, short]);
+  assert.equal(await cardAt(.98, true), "below");
+  assert.equal(await cardAt(.98), "left");
+  assert.equal(await cardAt(.5), "right");
+
   // The wash changes gently with time. Solid dots must stay on the same
   // side of it across the whole map, including after an in-place theme swap.
   for (const theme of ["light", "dark"]) {
@@ -172,6 +195,45 @@ try {
   });
   assert(blend.span > 10 && blend.step < blend.span * .3 && blend.middle > .25 && blend.middle < .75,
     "filtered neighbours should blend smoothly across their shared bank");
+
+  // Isolate a hollow paper and two vertical links on the filtered map.
+  // A settled screenshot misses the flash when the paper fades in late.
+  const sketch = await page.evaluate(async () => {
+    const m = window.__map, r = m.renderer, gl = r.gl, v = m.view;
+    const sx = Math.floor(v.sx(.16)) + .5, sy = Math.floor(v.h / 2) + .5;
+    const x = dy => m.warp.inv(v.wx(sx), v.wy(sy + dy));
+    const ox = x(0), oy = v.wy(sy), cites = 50000;
+    const draw = r.draw;
+    let frame;
+    r.draw = (_, f) => { frame = f; };
+    m.invalidate();
+    await new Promise(requestAnimationFrame);
+    r.draw = draw;
+    r.setHighlight({
+      ox, oy, cites, points: new Float32Array([0, 0, cites, 4, 10, 0, 95]),
+      edges: new Float32Array([
+        0, 0, x(90) - ox, v.wy(sy + 90) - oy, 0, 100, 4, 0,
+        x(-90) - ox, v.wy(sy - 90) - oy, 0, 0, 0, 100, 4, 0,
+      ]),
+    }, 1);
+    const sample = wave => {
+      r.draw([], { ...frame, waves: [1e9, wave] });
+      const col = new Uint8Array(65 * 4);
+      gl.readPixels(Math.floor(sx), gl.drawingBufferHeight - 1 - Math.floor(sy) - 32, 1, 65, gl.RGBA, gl.UNSIGNED_BYTE, col);
+      return [-32, -3, 3, 32].map(dy => col[(32 + dy) * 4 + 3]);
+    };
+    const result = { shift: Math.abs(v.sx(ox) - sx), start: sample(0), growing: sample(45), done: sample(1e9) };
+    r.setHighlight(null, 1);
+    m.invalidate();
+    return result;
+  });
+  assert(sketch.shift > 60, "the test paper must move when filtering");
+  assert(sketch.growing[0] > 0 && sketch.growing[3] > 0, "both strokes should emerge from behind the paper");
+  for (const i of [1, 2]) {
+    assert(sketch.start[i] > 0, "the highlighted paper must be visible from the first frame");
+    assert.equal(sketch.growing[i], sketch.start[i], "a growing stroke crossed the paper");
+    assert.equal(sketch.done[i], sketch.start[i], "a finished stroke crossed the paper");
+  }
   await page.locator(".group.reset").click();
   await page.waitForFunction(() => window.__map.opts.mask === 255);
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -221,6 +283,8 @@ try {
 
   await page.setViewportSize({ width: 375, height: 780 });
   await page.waitForFunction(() => window.__map.view.w === 375);
+  assert.equal(await cardAt(.2), "right", "a title can wrap beside a paper on a narrow screen");
+  assert.equal(await cardAt(.5), "above", "only go above when neither side has room");
   assert((await state()).height < 130, "phone controls wrapped onto a third row");
   await picker.click();
   const menu = await page.locator(".select.style .select-menu").boundingBox();
@@ -231,8 +295,33 @@ try {
   assert(guide.x >= 0 && guide.x + guide.width <= 375 && guide.y + guide.height <= 780, "guide is clipped on a phone");
   await info.click();
   assert(!await panel.isVisible(), "second click should close the phone guide");
+
+  // A zoomed Retina page can have more than two device pixels per CSS pixel.
+  // Check the real drawing buffers as well as the two label and grid canvases.
+  const viewport = { width: 721, height: 540 };
+  const zoomed = await browser.newPage({ viewport, deviceScaleFactor: 3, reducedMotion: "reduce" });
+  zoomed.on("pageerror", (error) => errors.push(error.message));
+  await zoomed.goto(base + "/#style=tide", { waitUntil: "networkidle" });
+  const fullResolution = dpr => zoomed.waitForFunction(scale => {
+    const m = window.__map;
+    if (!m?.water || m.raf || !m.renderer.stats.points || devicePixelRatio !== scale) return false;
+    const w = Math.round(m.view.w * scale), h = Math.round(m.view.h * scale);
+    return [m.under, m.over].every(c => c.width === w && c.height === h)
+      && [m.renderer.gl, m.water.gl].every(gl => gl.drawingBufferWidth === w && gl.drawingBufferHeight === h);
+  }, dpr, { timeout: 5000 });
+  await fullResolution(3);
+  if (browser.browserType() === chromium) {
+    // Change density twice on a settled page without resizing the map.
+    const session = await zoomed.context().newCDPSession(zoomed);
+    for (const deviceScaleFactor of [2.5, 1]) {
+      await session.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor, mobile: false });
+      // The metrics override alone doesn't dispatch resolution media queries.
+      await zoomed.emulateMedia({ media: "screen" });
+      await fullResolution(deviceScaleFactor);
+    }
+  }
   assert.deepEqual(errors, []);
-  console.log("ok    style preview, shared view, motion, hover, selection, filters, arrangements and phone menu");
+  console.log("ok    style preview, shared view, motion, hover, selection, filters, arrangements, phone menu and pixel density");
 } finally {
   await browser.close();
 }

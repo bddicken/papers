@@ -189,6 +189,8 @@ const MAX_R = 46;
 const TOP_R = 25;
 /** Overall dot size. Fewer, larger dots read better than many specks: see TILE_PX. */
 const DOT = 1.25;
+/** How far the dot, its glint and the edge of its links rise per pixel of bounce. */
+export const BOUNCE_LIFT = 0.53;
 
 const rawRadius = (cites: number, boost: number) => 0.6 + (0.21 + 0.11 * Math.pow(cites + 1, 0.42)) * boost;
 

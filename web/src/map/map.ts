@@ -125,7 +125,7 @@ export class PapersMap {
   private dimNow = 1;
   private viewTimer = 0;
   private ro: ResizeObserver;
-  private dpr = 1;
+  private resolution?: MediaQueryList;
   private homed = false;
   private boostNow = 1;
   private gainSet = false; // the first frame takes its size gain at once; after that it eases
@@ -183,6 +183,7 @@ export class PapersMap {
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
+    this.watchResolution();
     this.resize();
     this.bind();
     this.loadFaces();
@@ -196,6 +197,7 @@ export class PapersMap {
     clearTimeout(this.viewTimer);
     clearTimeout(this.peekTimer);
     this.ro.disconnect();
+    this.resolution?.removeEventListener("change", this.watchResolution);
   }
   private dead = false;
   /** Give the graphics context back, once the map is off the page (a browser only allows a handful at a time). */
@@ -783,7 +785,7 @@ export class PapersMap {
       }
       for (const it of [...d.refs.items, ...d.cited.items]) this.linkedTitles.set(it.pid, it.title);
     }
-    const h: Highlight = { ox: p.x, oy: p.y, points: pts, edges: eds, rich: true };
+    const h: Highlight = { ox: p.x, oy: p.y, cites: p.cites, points: pts, edges: eds, rich: true };
     // the links grow out of a newly chosen paper; a change of what is shown for the same paper just appears
     if (this.wavePid !== p.pid) this.waveAt[0] = performance.now();
     this.wavePid = p.pid;
@@ -1077,6 +1079,14 @@ export class PapersMap {
     });
   }
 
+  // Browser zoom or a move between displays can change the pixel density
+  // without changing the map's CSS size. Watch the new density after each change.
+  private watchResolution = () => {
+    this.resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this.resolution.addEventListener("change", this.watchResolution, { once: true });
+    this.invalidate();
+  };
+
   private resize() {
     this.cancelRegion();
     const r = this.host.getBoundingClientRect();
@@ -1085,7 +1095,6 @@ export class PapersMap {
     const w0 = v.w;
     v.w = Math.max(1, r.width);
     v.h = Math.max(1, r.height);
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
     if (first) {
       this.homed = true;
       this.home(false);
@@ -1226,7 +1235,7 @@ export class PapersMap {
           this.waveAt[1] = performance.now();
           this.peekEnds = new Float32Array(n * 2);
           for (let i = 0; i < n; i++) this.peekEnds.set([eds[i * 8] + eds[i * 8 + 2], eds[i * 8 + 1] + eds[i * 8 + 3]], i * 2);
-          this.renderer.setHighlight({ ox: hit.wx, oy: hit.wy, points: pts, edges: eds }, 1);
+          this.renderer.setHighlight({ ox: hit.wx, oy: hit.wy, cites: hit.cites, points: pts, edges: eds }, 1);
           this.invalidate();
         })
         .catch(() => {});
@@ -1671,7 +1680,7 @@ export class PapersMap {
     const zoom = v.zoom();
     const boost = (this.boostNow = v.boost());
     const paperBoost = this.paperBoost();
-    const dpr = this.dpr;
+    const dpr = window.devicePixelRatio || 1;
     const showTopics = Math.min(1, Math.max(0, (Math.log2(zoom) - 1.6) / 1.2));
 
     // a selection, or the links sketched on hover, draw themselves outward from the paper
@@ -1723,7 +1732,7 @@ export class PapersMap {
       dim: this.dimNow, now: this.meta.lastYear + 1,
       kx: v.kx, ky: v.ky * v.dir, wox: (0 - v.cx) * v.kx, woy: (0 - v.cy) * v.ky * v.dir,
       turn: v.turn,
-      warp: this.warp.on ? { mix: this.warp.mix, time: this.warp.time, own: this.lens === "field" } : null,
+      warp: this.warp.on ? { transform: this.warp, own: this.lens === "field" } : null,
     });
 
     const octx = prepare(this.over, v.w, v.h, dpr);

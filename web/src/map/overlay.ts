@@ -4,7 +4,7 @@ import type { Bands } from "../api";
 import { LENS_L, LENS_R, LIFE_GUTTER, LIFE_START, lensAt, lensValue, type LensId } from "./lens";
 import { FONT } from "./fonts";
 import { rgba, type Theme } from "./theme";
-import { radius, type View } from "./view";
+import { BOUNCE_LIFT, radius, type View } from "./view";
 
 export function prepare(canvas: HTMLCanvasElement, w: number, h: number, dpr: number) {
   const pw = Math.round(w * dpr);
@@ -14,7 +14,8 @@ export function prepare(canvas: HTMLCanvasElement, w: number, h: number, dpr: nu
     canvas.height = ph;
   }
   const ctx = canvas.getContext("2d")!;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // Match the WebGL viewport exactly even when browser zoom rounds a dimension.
+  ctx.setTransform(pw / w, 0, 0, ph / h, 0, 0);
   return ctx;
 }
 
@@ -730,7 +731,7 @@ export function drawOverlay(
   }
   if (o.hover && o.hover.pid !== o.selected?.pid) {
     const r = radius(o.hover.cites, o.boost);
-    if (painted) focusLight(o.hover.sx, o.hover.sy - .53 * o.bounce, r + o.bounce + 2, "hover");
+    if (painted) focusLight(o.hover.sx, o.hover.sy - BOUNCE_LIFT * o.bounce, r + o.bounce + 2, "hover");
     else {
       // the pointer landing on a paper is answered at once: two rings go out
       // from it, one after the other, before its links have even been fetched

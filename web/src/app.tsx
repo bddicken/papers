@@ -206,41 +206,63 @@ function Tooltip() {
   const selected = S.selectedPid.value;
   const tip = useRef<HTMLDivElement>(null);
   const mode = S.mode.value;
-  const painted = S.activeStyle.value !== "original" && S.lens.value === "field" && mode === "area";
-  // Measure once per hover, outside the map's draw loop. The title needn't
-  // be shown twice, and other captions should not collide with these lines.
+  const lens = S.lens.value;
+  const painted = S.activeStyle.value !== "original" && lens === "field" && mode === "area";
+  // Measure the wrapped card before paint, outside the map's draw loop.
   useLayoutEffect(() => {
     const el = tip.current;
-    if (!map || !el) return;
-    const x = el.offsetLeft, y = el.offsetTop;
-    map.setTip({ x0: x, y0: y, x1: x + el.offsetWidth, y1: y + el.offsetHeight });
+    if (!map || !el || !h) return;
+    const { width: stageWidth, height: stageHeight } = el.parentElement!.getBoundingClientRect();
+    const cover = paneCover(stageWidth, stageHeight);
+    el.style.width = ""; // a previous paper may have used a narrower side column
+    let { width, height } = el.getBoundingClientRect();
+    // Clear the dot's full pointer target (12px beyond its rim) so the
+    // card stays still as the mouse moves across the same paper.
+    const gap = radius(h.cites, map.paperBoost()) + 14;
+    const margin = 8;
+    const right = stageWidth - cover.r - margin;
+    const bottom = stageHeight - cover.b - margin;
+    let x = h.sx + 12, y = h.sy + gap;
+    if (y + height > bottom) {
+      const toRight = right - h.sx - gap;
+      const toLeft = h.sx - gap - margin;
+      const room = Math.max(toRight, toLeft);
+      // Try wrapping beside the paper before going above it. Keep enough
+      // width for readable lines and check that the extra lines fit.
+      if (width > room && room >= 180) {
+        el.style.width = `${Math.floor(room)}px`;
+        const wrapped = el.getBoundingClientRect();
+        if (wrapped.height <= bottom - margin) ({ width, height } = wrapped);
+        else el.style.width = "";
+      }
+      if (width <= room) {
+        x = width <= toRight ? h.sx + gap : h.sx - gap - width;
+        y = h.sy - height / 2;
+      } else if (h.sy - margin > bottom - h.sy) {
+        y = h.sy - gap - height;
+      }
+    }
+    x = Math.max(margin, Math.min(right - width, x));
+    y = Math.max(margin, Math.min(bottom - height, y));
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    map.setTip({ x0: x, y0: y, x1: x + width, y1: y + height });
     return () => map.setTip(null);
-  }, [h, map, selected, mode, painted, S.winTick.value, S.discoverOpen.value]);
+  }, [h, map, selected, mode, lens, painted, S.winTick.value, S.discoverOpen.value]);
   if (!h || (!h.byline && !h.title) || h.pid === selected) return null;
-  // placed in the map's own box (the stage), which is what the hit's sx and sy are measured in
-  const view = map?.view;
-  const W = view?.w ?? window.innerWidth;
-  const H = view?.h ?? window.innerHeight;
-  const cover = paneCover(W, H);
-  const left = Math.max(8, Math.min(W - cover.r - 350, h.sx + 12));
-  const gap = Math.max(14, radius(h.cites, map?.paperBoost() ?? 1) + 6);
-  const below = h.sy < Math.min(154 + gap, (H - cover.b) / 2);
-  const style = below ? { left, top: h.sy + gap } : { left, bottom: H - h.sy + gap };
   let extra: string | null = null;
   if (mode === "halflife" && h.half !== 255 && h.year > 0)
     extra = `half of them in its first ${h.half || 1} of ${Math.max(1, S.meta.value!.lastYear + 1 - h.year)} years`;
   if (mode === "recent" && h.cites > 0 && h.year > 0) extra = `${Math.round((h.recent / 255) * 100)}% in the last 3 years`;
   if (mode === "pace" && h.year > 0) extra = `${fmt.compact(Math.round(h.cites / Math.max(1, S.meta.value!.lastYear + 1 - h.year)))} a year`;
   // otherwise, the number the arrangement is sorted by
-  const lens = S.lens.value;
   if (!extra && lens === "now" && h.cites > 0) extra = `${fmt.compact(Math.round((h.cites * h.recent) / 255))} in the last 3 years`;
   if (!extra && lens === "life" && h.half !== 255 && h.year > 0) extra = `half of them in its first ${h.half || 1} of ${Math.max(1, S.meta.value!.lastYear + 1 - h.year)} years`;
   return (
-    <div class={painted ? "tip floating" : "tip panel"} style={style} ref={tip} role="tooltip">
+    <div class={painted ? "tip floating" : "tip"} ref={tip} role="tooltip">
       <div class="t">{h.title}</div>
       {(h.byline || h.year > 0) && <div class="m">{[h.byline, h.year || null].filter(Boolean).join(" · ")}</div>}
       <div class="s">
-        {h.byline && <span class="swatch" style={{ background: S.areaColor(h.area) }} />}
         <span>
           <b>{fmt.int(h.cites)}</b> citations
         </span>

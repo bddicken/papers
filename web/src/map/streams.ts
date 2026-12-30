@@ -200,9 +200,7 @@ export class Streams {
 
   draw(s: StreamFrame, v: View, theme: Theme, dpr: number) {
     const { gl, u, canvas } = this;
-    // Keep the moving wash softer than the full-resolution paper layer.
-    const scale = Math.min(dpr, 1.25);
-    const w = Math.round(v.w * scale), h = Math.round(v.h * scale);
+    const w = Math.round(v.w * dpr), h = Math.round(v.h * dpr);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
