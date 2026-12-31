@@ -58,3 +58,11 @@ can differ from the corrected release. See the guide for
 [individual downloads](docs/guide.md#install-the-finished-maps),
 [custom builds](docs/guide.md#rebuild-the-data) and
 [reading links](docs/guide.md#add-reading-links-to-existing-maps).
+
+## Use with AI agents (MCP and skill)
+
+The repository includes a zero-dependency stdio [MCP](https://modelcontextprotocol.io/)
+server (`server/mcp.ts`) and an agent skill (`skills/papers/SKILL.md`) over the
+same local maps. Point any MCP client at `bun server/mcp.ts` after installing
+one or more maps. See [the guide](docs/guide.md#use-with-ai-agents) for client
+configuration and available tools.
