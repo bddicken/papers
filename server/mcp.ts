@@ -11,14 +11,14 @@ const map = { ...text, description: "Installed map name. Defaults to the server'
 const limit = (value: number, maximum: number, minimum = 1) => ({ ...integer, minimum, maximum, default: value });
 const pids = (maxItems: number) => ({ type: "array", items: pid, minItems: 1, maxItems });
 
-interface Field {
+type Field = {
   default?: number | boolean;
   type: string | string[];
   enum?: string[];
   minimum?: number;
   maximum?: number;
   maxItems?: number;
-}
+};
 
 function tool(name: string, description: string, fields: Record<string, Field>, required: string[] = []) {
   const properties: Record<string, Field> = { map, ...fields };
@@ -30,7 +30,7 @@ const tools = [
   tool("search_papers", "Search titles and authors, or look up a DOI or OpenAlex work ID (W123). Returns map-local PIDs.", {
     query: text, limit: limit(10, 50),
   }, ["query"]),
-  tool("get_paper", "Read metadata, validated reading links, citation history and top neighbors. Provide one of pid, doi, or openalex_id.", {
+  tool("get_paper", "Read metadata, validated reading links, citation history and top neighbours. Provide one of pid, doi, or openalex_id.", {
     pid, doi: text, openalex_id: text, refs_limit: limit(15, 50, 0), cited_limit: limit(15, 50, 0),
     include_history: { type: "boolean", default: true },
   }),
@@ -256,7 +256,11 @@ export function createMcpHandler(store: CorpusStore) {
   return async (message: unknown) => {
     if (!Array.isArray(message)) return single(message);
     if (!message.length) return error(null, -32600, "Invalid Request");
-    const responses = (await Promise.all(message.map(single))).filter((reply) => reply !== null);
+    const responses = [];
+    for (const item of message) {
+      const reply = await single(item);
+      if (reply !== null) responses.push(reply);
+    }
     return responses.length ? responses : null;
   };
 }

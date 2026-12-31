@@ -1,79 +1,33 @@
+// Shared read-only loader and queries for baked Papers maps (used by HTTP and MCP).
 import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { LENS_IDS, lensX } from "../web/src/map/lens";
 
-export interface MapSummary {
-  name: string;
-  label: string;
-  short: string;
-  papers: number | null; // Unknown when MCP can only identify a damaged map by its directory.
-}
-
-interface Metadata extends Omit<MapSummary, "short"> {
-  papers: number;
-  edges: number;
-  citations: number;
-  y0: number;
-  lastYear: number;
-  source: string;
+export type MapSummary = { name: string; label: string; short: string; papers: number | null };
+type Metadata = {
+  name: string; label: string; papers: number; edges: number; citations: number;
+  y0: number; lastYear: number; source: string;
   groups: { id: number; key: string; name: string }[];
   areas: { id: number; key: string; name: string; group: number }[];
   lenses?: Record<string, { max: number }>;
-}
-
-interface PaperRow {
-  pid: number;
-  title: string;
-  authors: string | null;
-  n_authors: number;
-  venue: string | null;
-  year: number;
-  cites: number;
-  area: number;
-  x: number;
-  y: number;
-  lvl: number;
-}
-
-export interface PaperBrief extends Omit<PaperRow, "authors"> {
-  byline: string;
-  half: number;
-  recent: number;
-}
-
-export interface PaperDetailRecord extends Omit<PaperBrief, "byline"> {
-  oa: number;
-  doi: string | null;
-  authors: string[];
-  date: string | null;
-  type: string;
-  topic: number;
-  topic_name: string | null;
-  n_refs: number;
-  fwci: number | null;
-  year_listed: number | null;
-  adopted: number;
-  peak: number;
+};
+type PaperRow = {
+  pid: number; title: string; authors: string | null; n_authors: number; venue: string | null;
+  year: number; cites: number; area: number; x: number; y: number; lvl: number;
+};
+export type PaperBrief = Omit<PaperRow, "authors"> & { byline: string; half: number; recent: number };
+export type PaperDetailRecord = Omit<PaperBrief, "byline"> & {
+  oa: number; doi: string | null; authors: string[]; date: string | null; type: string;
+  topic: number; topic_name: string | null; n_refs: number; fwci: number | null;
+  year_listed: number | null; adopted: number; peak: number;
   location: { url: string; is_open: 0 | 1 } | null;
-}
-
-export interface RelatedPaper extends PaperBrief {
-  co_citations: number;
-  shared_refs: number;
-  matched_seeds: number;
-  score: number;
-}
-
-export interface CorpusOptions {
-  log?: (msg: string) => void;
-  loadTiles?: boolean;
-}
-
-export interface CorpusStoreOptions extends CorpusOptions {
-  buildDir: string;
-  defaultMap?: string;
-}
+};
+export type RelatedPaper = PaperBrief & {
+  co_citations: number; shared_refs: number; matched_seeds: number; score: number;
+};
+export type CorpusOptions = { log?: (msg: string) => void; loadTiles?: boolean };
+export type CorpusStoreOptions = CorpusOptions & { buildDir: string; defaultMap?: string };
 
 /** Compressed-sparse-row file pair: `${name}.idx` (u32 offsets) + one or more data files. */
 export class Csr {
