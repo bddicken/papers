@@ -1,6 +1,6 @@
 # Papers guide
 
-[Overview](../README.md) · [Download the maps](#install-the-finished-maps) · [Run locally](#run-it) · [Build a map](#rebuild-the-data) · [Checks](#checks) · [Data limitations](#known-limitations)
+[Overview](../README.md) · [Download the maps](#install-the-finished-maps) · [Run locally](#run-it) · [AI agents (MCP)](#use-with-ai-agents) · [Build a map](#rebuild-the-data) · [Checks](#checks) · [Data limitations](#known-limitations)
 
 Every paper of a field placed on one zoomable map: time runs vertically,
 research areas flow as streams from left to right, dot size is citations, and
@@ -205,6 +205,49 @@ Bun server on port 4600.
 ```sh
 cd web && bun run dev          # http://localhost:4610
 ```
+
+## Use with AI agents
+
+`server/mcp.ts` exposes the installed maps over stdio using the
+[Model Context Protocol](https://modelcontextprotocol.io/) with no extra
+packages to install. It reads the same `data/build/<name>/serve` directories
+directly (and respects `PAPERS_BUILD` and `PAPERS_MAP`), skips map tiles and
+coordinates (using about 280 MB of memory for computer science when queried),
+and returns compact JSON with reading links.
+
+Register it in an MCP client:
+
+```json
+{
+  "mcpServers": {
+    "papers": {
+      "command": "bun",
+      "args": ["/path/to/papers/server/mcp.ts"],
+      "env": {
+        "PAPERS_MAP": "cs"
+      }
+    }
+  }
+}
+```
+
+Available tools:
+
+| Tool | What it does |
+| --- | --- |
+| `list_maps` | List installed maps, snapshot year range, research groups and areas |
+| `search_papers` | Search titles and authors (FTS5), DOIs or OpenAlex ids (`W...`) |
+| `get_paper` | Full metadata, open-access/DOI/Scholar reading links, history and top citations |
+| `get_citations` | Paginated references (`refs`) or citing papers (`cited`) |
+| `get_lineage` | Multi-hop citation ancestry and follow-up work |
+| `discover_papers` | Curated lists (`top`, `hot`, `enduring`, `classic`, `flash`) by group and year |
+| `related_papers` | Sampled co-citation and bibliographic coupling expansion from 1 to 10 seed papers |
+| `citation_history` | Yearly citation trajectories for up to 50 papers |
+
+An agent skill lives at [`skills/papers/SKILL.md`](../skills/papers/SKILL.md).
+Link or copy `skills/papers` into your agent's skills directory (for example
+`~/.claude/skills/papers`) to teach agents when to use citation-graph walks
+alongside full-text PDF tools.
 
 ## Add reading links to existing maps
 
@@ -421,6 +464,7 @@ once and leave the app running in another terminal.
 .venv/bin/python pipeline/test_links.py         # offline import, matching, URL checks and backfill
 bun test tools/paperLinks.test.ts              # link order, fallbacks and DOI encoding
 bun test tools/installMaps.test.ts             # offline download integrity and retry checks
+bun test tools/mcp.test.ts                     # offline MCP server, corpus queries and HTTP parity
 bun tools/smoke.mjs                            # every map: draw, search, select, lineage, Discover, colour modes, time ranges, arrangements
 BROWSER=webkit bun tools/smoke.mjs             # the same in Safari's engine
 bun tools/styles.mjs                           # style menu, motion, hover, shared views, filters and phone layout
@@ -436,7 +480,8 @@ FFMPEG=/path/to/ffmpeg bun tools/record.mjs tools/clips.mjs out/   # screen reco
 ```
 setup.sh    install finished maps or build and check them from OpenAlex
 pipeline/   Python: download, corpus, layout, bake, lenses
-server/     Bun: static tiles + JSON API (search, paper details, neighbours)
+server/     Bun: shared corpus loader, HTTP server (tiles + JSON API) and stdio MCP server
+skills/     agent skill instructions (`skills/papers/SKILL.md`)
 web/        Vite + Preact + WebGL2 front end
 tools/      headless-browser helpers: smoke.mjs (end-to-end test), perf.mjs (frame times), shot.mjs (screenshots), record.mjs + clips.mjs (screen recordings)
 data/raw    column-projected OpenAlex mirror (generated)
